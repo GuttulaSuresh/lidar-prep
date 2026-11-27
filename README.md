@@ -169,4 +169,4 @@ Viewer keys: `1` raw · `2` voxels · `3` ground split · `4` clusters. Drag to 
 
 ## Licence
 
-Code licence not chosen yet (to be added before publishing). PandaSet data is not included; it stays under its own CC BY 4.0 licence.
+MIT for the code (see LICENSE). Not included and under their own licences: PandaSet data (CC BY 4.0) and the Depth Anything V2 Small model weights (Apache-2.0), which you download separately.
