@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# local runtime
+.chrome-profile/
+.launcher.log
+.serve.log
+viewer/data.json
+ISA.md
+ISA.html
+hw/build/

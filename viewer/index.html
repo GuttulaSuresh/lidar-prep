@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lidar-prep</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23ffb02e'/></svg>">
+<style>
+  :root { --bg:#0b0f14; --panel:#121821ee; --ink:#e6edf3; --dim:#8b98a5; --line:#243040; --accent:#ffb02e; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font:13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow:hidden; }
+  canvas { display:block; width:100vw; height:100vh; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  #panel { position:fixed; top:16px; left:16px; width:380px; max-width:calc(100vw - 32px); background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; backdrop-filter:blur(6px); }
+  h1 { margin:0 0 2px; font-size:16px; letter-spacing:.3px; }
+  h1 span { color:var(--accent); }
+  .sub { color:var(--dim); margin-bottom:12px; }
+  .modes { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .modes button { flex:1 1 auto; background:#1a2330; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; cursor:pointer; }
+  .modes button.on { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
+  label.chk { display:flex; gap:6px; align-items:center; color:var(--dim); margin-bottom:10px; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:4px 4px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:500; }
+  td.n, th.n { text-align:right; }
+  tr.hl td { color:var(--accent); }
+  .hw { color:var(--dim); font-size:12px; margin-top:8px; min-height:34px; }
+  .foot { color:var(--dim); font-size:11px; margin-top:8px; }
+  #err { position:fixed; bottom:16px; left:16px; color:#ff6b6b; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <h1>lidar<span>-prep</span></h1>
+  <div class="sub" id="sub">loading…</div>
+  <div class="modes" id="modes">
+    <button data-m="raw">1 Raw</button>
+    <button data-m="voxel">2 Voxels</button>
+    <button data-m="ground">3 Ground</button>
+    <button data-m="cluster">4 Clusters</button>
+  </div>
+  <label class="chk"><input type="checkbox" id="boxes" checked> Show bounding boxes</label>
+  <table>
+    <thead><tr><th>Stage</th><th class="n">ms</th><th class="n">in</th><th class="n">out</th></tr></thead>
+    <tbody id="stages"></tbody>
+  </table>
+  <div class="hw" id="hw"></div>
+  <div class="foot">Drag to orbit · scroll to zoom · right-drag to pan · keys 1–4 · synthetic scene, all local</div>
+</div>
+<div id="err"></div>
+<script>
+(async function () {
+  const err = (m) => { document.getElementById('err').textContent = m; };
+  const data = await (await fetch('data.json')).json();
+
+  // ---- GL setup ----
+  const cv = document.getElementById('c');
+  const gl = cv.getContext('webgl', { antialias: true });
+  if (!gl) return err('WebGL not available');
+
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, `
+    attribute vec3 p; attribute vec3 c; uniform mat4 mvp; uniform float sz; varying vec3 vc;
+    void main(){ vec4 q = mvp * vec4(p.x, p.z, -p.y, 1.0); gl_Position = q;
+      gl_PointSize = clamp(sz * 60.0 / q.w, 1.0, 6.0); vc = c; }`));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `
+    precision mediump float; varying vec3 vc; void main(){ gl_FragColor = vec4(vc, 1.0); }`));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const aP = gl.getAttribLocation(prog, 'p'), aC = gl.getAttribLocation(prog, 'c');
+  const uM = gl.getUniformLocation(prog, 'mvp'), uS = gl.getUniformLocation(prog, 'sz');
+
+  const mkBuf = (arr) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return b; };
+  const layer = (xyz, rgb) => ({ p: mkBuf(xyz), c: mkBuf(rgb), n: xyz.length / 3 });
+
+  // ---- colours ----
+  const hue = (h) => { const f = (n) => { const k = (n + h * 12) % 12; return 0.55 - 0.45 * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    return [f(0), f(8), f(4)]; };
+  const ramp = (t) => [0.15 + 0.5 * t, 0.35 + 0.55 * t, 0.6 + 0.4 * t];
+
+  const raw = data.raw.xyz, inten = data.raw.intensity;
+  const rawC = []; for (let i = 0; i < inten.length; i++) rawC.push(...ramp(inten[i]));
+
+  const vox = data.voxels, nv = vox.length / 3;
+  const voxC = []; for (let i = 0; i < nv; i++) { const z = vox[3*i+2]; voxC.push(...ramp(Math.min(1, Math.max(0, z / 4)))); }
+
+  const grC = []; for (let i = 0; i < nv; i++) grC.push(...(data.ground[i] ? [0.32, 0.36, 0.42] : [1.0, 0.69, 0.18]));
+
+  const groundXYZ = [], groundC = [];
+  for (let i = 0; i < nv; i++) if (data.ground[i]) { groundXYZ.push(vox[3*i], vox[3*i+1], vox[3*i+2]); groundC.push(0.22, 0.25, 0.3); }
+  const obj = data.objects, cl = data.clusters;
+  const clC = []; for (let i = 0; i < cl.length; i++) clC.push(...(cl[i] < 0 ? [0.45, 0.45, 0.45] : hue((cl[i] * 0.618034) % 1)));
+
+  const L = {
+    raw: [layer(raw, rawC)],
+    voxel: [layer(vox, voxC)],
+    ground: [layer(vox, grC)],
+    cluster: [layer(groundXYZ, groundC), layer(obj, clC)],
+  };
+
+  // ---- boxes as line segments ----
+  const bx = [], bc = [];
+  const guessCol = { car: [0.3, 0.85, 1], truck: [0.6, 0.5, 1], person: [1, 0.4, 0.6], pole: [0.9, 0.9, 0.4], structure: [0.5, 0.5, 0.55], object: [0.8, 0.8, 0.8] };
+  for (const b of data.boxes) {
+    const [x0, y0, z0] = b.lo, [x1, y1, z1] = b.hi;
+    const v = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+    const e = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    const col = guessCol[b.guess] || guessCol.object;
+    for (const [a, z] of e) { bx.push(...v[a], ...v[z]); bc.push(...col, ...col); }
+  }
+  const boxLayer = layer(bx, bc);
+
+  // ---- camera ----
+  let yaw = -2.5, pitch = 0.42, dist = 55, target = [30, 0, 0];
+  const persp = (fov, a, n, f) => { const t = 1 / Math.tan(fov / 2), r = 1 / (n - f);
+    return [t/a,0,0,0, 0,t,0,0, 0,0,(n+f)*r,-1, 0,0,2*n*f*r,0]; };
+  const mul = (a, b) => { const o = new Array(16).fill(0);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j*4+i] += a[k*4+i] * b[j*4+k]; return o; };
+  const lookAt = (e, c) => { const sub = (a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], nrm=(v)=>{const l=Math.hypot(...v);return v.map(x=>x/l);},
+    cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]], dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    const z = nrm(sub(e, c)), x = nrm(cr([0,1,0], z)), y = cr(z, x);
+    return [x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,e),-dot(y,e),-dot(z,e),1]; };
+  // target is in lidar frame (x fwd, y left, z up) -> GL (x, z, -y)
+  const tgl = () => [target[0], target[2], -target[1]];
+
+  let mode = 'cluster', showBoxes = true;
+  function draw() {
+    const w = cv.clientWidth * devicePixelRatio, h = cv.clientHeight * devicePixelRatio;
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    gl.viewport(0, 0, w, h); gl.clearColor(0.043, 0.059, 0.078, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+    const t = tgl(), eye = [t[0] + dist * Math.cos(pitch) * Math.sin(yaw), t[1] + dist * Math.sin(pitch), t[2] + dist * Math.cos(pitch) * Math.cos(yaw)];
+    gl.uniformMatrix4fv(uM, false, new Float32Array(mul(persp(0.9, w / h, 0.1, 500), lookAt(eye, t))));
+    const bind = (ly) => { gl.bindBuffer(gl.ARRAY_BUFFER, ly.p); gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, ly.c); gl.enableVertexAttribArray(aC); gl.vertexAttribPointer(aC, 3, gl.FLOAT, false, 0, 0); };
+    gl.uniform1f(uS, mode === 'raw' ? 1.4 : 2.2);
+    for (const ly of L[mode]) { if (!ly.n) continue; bind(ly); gl.drawArrays(gl.POINTS, 0, ly.n); }
+    if (showBoxes && boxLayer.n) { bind(boxLayer); gl.drawArrays(gl.LINES, 0, boxLayer.n); }
+  }
+  const redraw = () => requestAnimationFrame(draw);
+
+  // ---- UI ----
+  const stageFor = { raw: 'crop', voxel: 'voxel', ground: 'ground', cluster: 'cluster' };
+  const tb = document.getElementById('stages');
+  const total = data.stages.reduce((s, x) => s + x.ms, 0);
+  tb.innerHTML = data.stages.map(s => `<tr data-s="${s.name}"><td>${s.name}</td><td class="n">${s.ms.toFixed(1)}</td><td class="n">${s.in.toLocaleString()}</td><td class="n">${s.out.toLocaleString()}</td></tr>`).join('')
+    + `<tr><td><b>total</b></td><td class="n"><b>${total.toFixed(1)}</b></td><td></td><td></td></tr>`;
+  document.getElementById('sub').textContent = `${(raw.length/3).toLocaleString()} points · ${data.boxes.length} objects boxed · ${data.source || "seed " + data.seed}`;
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+    const s = data.stages.find(x => x.name === stageFor[m]);
+    tb.querySelectorAll('tr').forEach(r => r.classList.toggle('hl', r.dataset.s === s.name));
+    document.getElementById('hw').innerHTML = `<b>${s.name}</b> → ${s.hw}: ${s.why}.`;
+    redraw();
+  }
+  document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.m));
+  document.getElementById('boxes').onchange = (e) => { showBoxes = e.target.checked; redraw(); };
+  addEventListener('keydown', (e) => { const m = { '1': 'raw', '2': 'voxel', '3': 'ground', '4': 'cluster' }[e.key]; if (m) setMode(m); });
+
+  let drag = null;
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
+  addEventListener('mouseup', () => drag = null);
+  addEventListener('mousemove', e => {
+    if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.pan) { const s = dist * 0.0015; target[0] += (dx * Math.cos(yaw) + dy * Math.sin(yaw)) * s * -1; target[1] += (dx * Math.sin(yaw) - dy * Math.cos(yaw)) * s * -1; }
+    else { yaw -= dx * 0.005; pitch = Math.max(0.05, Math.min(1.5, pitch + dy * 0.005)); }
+    redraw();
+  });
+  cv.addEventListener('wheel', e => { e.preventDefault(); dist = Math.max(5, Math.min(250, dist * Math.exp(e.deltaY * 0.001))); redraw(); }, { passive: false });
+  addEventListener('resize', redraw);
+  setMode('cluster');
+})().catch(e => { document.getElementById('err').textContent = String(e); console.error(e); });
+</script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+[project]
+name = "lidar-prep"
+version = "0.1.0"
+description = "Local lidar point-cloud preprocessing demo: crop, voxel, ground RANSAC, clustering, with per-stage timing and a WebGL viewer"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.5.5",
+    "scikit-learn>=1.9.1",
+]
+
+[project.scripts]
+lidar-prep = "lidar_prep:main"
+
+[project.optional-dependencies]
+pandaset = [
+    "pandas>=3.1.1",
+]
+hw = [
+    "amaranth[builtin-yosys]>=0.5.10",
+    "yowasp-nextpnr-ecp5>=0.11.1.0.post826",
+    "yowasp-yosys>=0.71.0.0.post1285",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
