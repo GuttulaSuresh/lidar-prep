@@ -218,7 +218,8 @@
       const j = await (await fetch('api/scenarios')).json();
       sel.innerHTML = '<option value="">(initial build: data.json)</option>'
         + '<optgroup label="Synthetic scenarios">' + j.scenarios.map(s => `<option value="${s.id}">${s.label}</option>`).join('') + '</optgroup>'
-        + (j.samples.length ? '<optgroup label="Recorded-format files">' + j.samples.map(s => `<option value="${s.id}">${s.label}</option>`).join('') + '</optgroup>' : '');
+        + (j.samples.length ? '<optgroup label="Recorded-format files">' + j.samples.map(s => `<option value="${s.id}">${s.label}</option>`).join('') + '</optgroup>' : '')
+        + ((j.video || []).length ? '<optgroup label="Camera video → pseudo-lidar">' + j.video.map(s => `<option value="${s.id}">${s.label}</option>`).join('') + '</optgroup>' : '');
     } catch { sel.innerHTML = '<option>(server API not available)</option>'; sel.disabled = true; }
     sel.onchange = () => { if (sel.value) runJSON(fetch('api/run?scenario=' + encodeURIComponent(sel.value)), sel.options[sel.selectedIndex].text); };
   }

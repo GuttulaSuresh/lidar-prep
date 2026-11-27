@@ -8,6 +8,8 @@
     lidar-prep test-video [--out DIR]           render a synthetic dashcam clip + true depth
     lidar-prep frames VIDEO [--fps F] [--out DIR]  extract frames as PNG + frames.json
     lidar-prep depth FRAMES_DIR [--gt CLIP_DIR]    depth map per frame (Depth Anything V2 Small)
+    lidar-prep lift FRAMES_DIR (--camera F | --hfov D --height M) [--gt CLIP_DIR]
+                                  depth maps -> metric point clouds (.ply), "pseudo-lidar"
 
 The server only listens on 127.0.0.1. Besides the static viewer it answers:
 
@@ -43,6 +45,17 @@ SCENARIOS = {
     "noisy-range": ("Cheap ranging: 8 cm range noise", dict(seed=7, range_noise_m=0.08)),
 }
 SAMPLE_FORMATS = (".pcd", ".ply", ".bin", ".csv")
+VIDEO_FRAMES = ROOT / "video" / "frames"  # <clip>/clouds/cloud_NNNN.ply from `lidar-prep lift`
+
+
+def video_clouds() -> list[tuple[str, str]]:
+    """(id, label) for every pseudo-lidar cloud made from camera video."""
+    out = []
+    if VIDEO_FRAMES.is_dir():
+        for clip in sorted(d for d in VIDEO_FRAMES.iterdir() if (d / "clouds").is_dir()):
+            for f in sorted((clip / "clouds").glob("cloud_*.ply"))[:20]:
+                out.append((f"video:{clip.name}/{f.name}", f"camera {clip.name} · {f.stem}"))
+    return out
 
 
 def _flat(a: np.ndarray, digits: int = 2) -> list:
@@ -88,6 +101,12 @@ def scenario_cloud(name: str) -> tuple[np.ndarray, np.ndarray, str]:
         if path.suffix.lower() in SAMPLE_FORMATS and path.is_file():
             pts, inten = cloudio.read_file(path)
             return pts, inten, f"Recorded-format file samples/{fname}"
+    if name.startswith("video:"):
+        clip, _, fname = name[len("video:"):].partition("/")
+        path = VIDEO_FRAMES / Path(clip).name / "clouds" / Path(fname).name  # no path traversal
+        if path.suffix == ".ply" and path.is_file():
+            pts, inten = cloudio.read_file(path)
+            return pts, inten, f"Camera pseudo-lidar {Path(clip).name}/{path.stem}"
     raise KeyError(name)
 
 
@@ -170,6 +189,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(200, {
                 "scenarios": [{"id": k, "label": v[0]} for k, v in SCENARIOS.items()],
                 "samples": [{"id": f"sample:{n}", "label": f"samples/{n}"} for n in samples],
+                "video": [{"id": i, "label": lab} for i, lab in video_clouds()],
                 "upload_types": list(cloudio.EXTENSIONS),
             })
         if url.path == "/api/run":
@@ -254,6 +274,14 @@ def main() -> None:
     dp.add_argument("--size", type=int, default=518, help="model input short side (multiple of 14)")
     dp.add_argument("--provider", choices=["cpu", "coreml"], default="cpu")
     dp.add_argument("--out", default=None)
+    lf = sub.add_parser("lift")
+    lf.add_argument("frames_dir")
+    lf.add_argument("--camera", help="camera.json with hfov_deg and height_m")
+    lf.add_argument("--hfov", type=float, help="horizontal field of view, degrees")
+    lf.add_argument("--height", type=float, help="camera height above the road, metres")
+    lf.add_argument("--gt", help="test clip folder, to score metric depth")
+    lf.add_argument("--max-range", type=float, default=80.0)
+    lf.add_argument("--out", default=None)
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=4180)
     args = ap.parse_args()
@@ -288,6 +316,18 @@ def main() -> None:
         if "abs_rel_mean" in sm:
             print(f"vs true depth (<= 80 m, scale+offset aligned): AbsRel {sm['abs_rel_mean']:.3f} · "
                   f"δ<1.25 {100 * sm['delta1_mean']:.1f}% · RMSE {sm['rmse_m_mean']:.2f} m")
+            bands = [k for k in sm if k.startswith("abs_rel_") and k.endswith("m_mean")]
+            print("AbsRel by distance: " + " · ".join(f"{k[8:-5].replace('_', '-')}: {sm[k]:.3f}" for k in bands if sm[k] is not None))
+        print(f"wrote {r['out']}")
+    elif args.cmd == "lift":
+        from .lift import run as lift_run
+
+        r = lift_run(args.frames_dir, None, args.out, args.camera, args.hfov, args.height, args.gt, args.max_range)
+        sm = r["summary"]
+        print(f"{sm['frames']} clouds · ~{sm['points_per_frame_median']:,} points each · scale from {sm['scale_from']}")
+        if "abs_rel_mean" in sm:
+            print(f"metric depth vs truth (no alignment): AbsRel {sm['abs_rel_mean']:.3f} · "
+                  f"δ<1.25 {100 * sm['delta1_mean']:.1f}% · RMSE {sm['rmse_m_mean']:.2f} m · sky kept {100 * sm['sky_kept_as_points_mean']:.1f}%")
             bands = [k for k in sm if k.startswith("abs_rel_") and k.endswith("m_mean")]
             print("AbsRel by distance: " + " · ".join(f"{k[8:-5].replace('_', '-')}: {sm[k]:.3f}" for k in bands if sm[k] is not None))
         print(f"wrote {r['out']}")

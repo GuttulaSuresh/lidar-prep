@@ -98,6 +98,43 @@ The server listens only on 127.0.0.1 and refuses requests whose Host header isn'
 
 The right-hand panel reads `viewer/hw.json`, which `hw/synth.py` writes: clock speed, resource use, a bit-exact simulation check, and for the current frame, CPU crop + voxel time next to the FPGA's crop + voxel-index time (points ÷ clock). The FPGA side doesn't average voxels, so the comparison is shown as a guide, not a like-for-like benchmark.
 
+## Camera video → point cloud ("pseudo-lidar")
+
+Three commands turn a dashcam clip into point clouds the pipeline can run on. This follows the pseudo-lidar idea [7]: treat a camera depth map as if a lidar had measured it.
+
+```bash
+uv sync --all-extras
+uv run --all-extras lidar-prep test-video                      # synthetic dashcam clip + exact depth (optional)
+uv run --all-extras lidar-prep frames video/test/dashcam.mp4 --fps 2
+uv run --all-extras lidar-prep depth  video/frames/dashcam --gt video/test
+uv run --all-extras lidar-prep lift   video/frames/dashcam --camera video/test/camera.json --gt video/test
+```
+
+For your own video, leave out `--gt` and give `lift` the camera's horizontal field of view and its height above the road: `--hfov 90 --height 1.4`.
+
+1. **frames:** OpenCV reads the video and saves PNGs at a steady rate.
+2. **depth:** Depth Anything V2 Small [8] (Apache-2.0) runs as ONNX on the CPU, about 1.6 s per 640×360 frame on an Intel i9. Download the model first; the URL and checksum are in `src/lidar_prep/depth.py`. The model only knows depth up to an unknown scale and offset.
+3. **lift:** fixes that scale with no ground truth, from the camera height and the flat road just ahead (RANSAC fit on the lower middle of the image). Then every pixel becomes a 3D point, written as `.ply`. The clouds show up in the viewer under **Camera video → pseudo-lidar**.
+
+**How good is it?** On the synthetic clip, scored against the true depth (≤ 80 m):
+
+| | Error (AbsRel) |
+|---|---:|
+| 0–10 m | 3.0% |
+| 10–20 m | 15% |
+| 20–40 m | 20% |
+| 40–80 m | 30% |
+| all pixels | 8.8% (88.5% within 25%) |
+
+Running the same detection pipeline on both sensors, for the 11 road objects (cars, people, poles) both can see within 40 m:
+
+| | Found | Within 22 m | Beyond 24 m |
+|---|---:|---:|---:|
+| Lidar scan | 9 / 11 | 6 / 6 | 3 / 5 |
+| Camera pseudo-lidar | 5 / 11 | 5 / 6 | 0 / 5 |
+
+The camera works up close and loses objects with distance, because its depth error grows with range while lidar measures range directly. This is the friendliest possible case for the camera: a flat road, a level camera at a known height, no motion blur, no glare. Real footage will do worse.
+
 ## Run it
 
 ```bash
@@ -127,6 +164,8 @@ Viewer keys: `1` raw · `2` voxels · `3` ground split · `4` clusters. Drag to 
 4. A. Williams, S. Barrus, R. K. Morley and P. Shirley, "An Efficient and Robust Ray-Box Intersection Algorithm," *Journal of Graphics Tools*, 10(1):49–54, 2005.
 5. S. Lee, H. Lim and H. Myung, "Patchwork++: Fast and Robust Ground Segmentation Solving Partial Under-Segmentation Using 3D Point Cloud," *IEEE/RSJ IROS*, pp. 13276–13283, 2022. arXiv:2207.11919.
 6. P. Xiao et al., "PandaSet: Advanced Sensor Suite Dataset for Autonomous Driving," *IEEE ITSC*, 2021. arXiv:2112.12610.
+7. Y. Wang, W.-L. Chao, D. Garg, B. Hariharan, M. Campbell and K. Q. Weinberger, "Pseudo-LiDAR from Visual Depth Estimation: Bridging the Gap in 3D Object Detection for Autonomous Driving," *IEEE/CVF CVPR*, 2019.
+8. L. Yang, B. Kang, Z. Huang, Z. Zhao, X. Xu, J. Feng and H. Zhao, "Depth Anything V2," *NeurIPS*, 2024. arXiv:2406.09414.
 
 ## Licence
 
