@@ -6,59 +6,101 @@
 <title>lidar-prep</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23ffb02e'/></svg>">
 <style>
-  :root { --bg:#0b0f14; --panel:#121821ee; --ink:#e6edf3; --dim:#8b98a5; --line:#243040; --accent:#ffb02e; }
+  :root { --bg:#0b0f14; --panel:#121821ee; --ink:#e6edf3; --dim:#8b98a5; --line:#243040; --accent:#ffb02e; --ok:#3fb950; --bad:#ff6b6b; --bar:#2a3746; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font:13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow:hidden; }
   canvas { display:block; width:100vw; height:100vh; cursor:grab; }
   canvas:active { cursor:grabbing; }
-  #panel { position:fixed; top:16px; left:16px; width:380px; max-width:calc(100vw - 32px); background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; backdrop-filter:blur(6px); }
+  .panel { position:fixed; top:16px; width:380px; max-width:calc(100vw - 32px); max-height:calc(100vh - 32px); overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; backdrop-filter:blur(6px); }
+  #panel { left:16px; }
+  #hwpanel { right:16px; width:340px; }
+  #hwpanel.collapsed .body { display:none; }
   h1 { margin:0 0 2px; font-size:16px; letter-spacing:.3px; }
   h1 span { color:var(--accent); }
-  .sub { color:var(--dim); margin-bottom:12px; }
+  h2 { margin:0; font-size:14px; display:flex; justify-content:space-between; align-items:center; cursor:pointer; }
+  h2 small { color:var(--dim); font-weight:400; font-size:12px; }
+  h3 { margin:12px 0 4px; font-size:12px; color:var(--dim); font-weight:500; text-transform:uppercase; letter-spacing:.6px; }
+  .sub { color:var(--dim); margin-bottom:10px; }
+  .row { display:flex; gap:6px; margin-bottom:8px; align-items:center; }
+  select, .btn { background:#1a2330; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; cursor:pointer; }
+  select { flex:1; min-width:0; }
+  .btn:hover, select:hover { border-color:#3a4a5e; }
   .modes { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
   .modes button { flex:1 1 auto; background:#1a2330; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; cursor:pointer; }
   .modes button.on { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
-  label.chk { display:flex; gap:6px; align-items:center; color:var(--dim); margin-bottom:10px; cursor:pointer; }
+  label.chk { display:flex; gap:6px; align-items:center; color:var(--dim); cursor:pointer; }
   table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
   th, td { text-align:left; padding:4px 4px; border-bottom:1px solid var(--line); }
   th { color:var(--dim); font-weight:500; }
   td.n, th.n { text-align:right; }
   tr.hl td { color:var(--accent); }
-  .hw { color:var(--dim); font-size:12px; margin-top:8px; min-height:34px; }
+  .why { color:var(--dim); font-size:12px; margin-top:8px; min-height:34px; }
   .foot { color:var(--dim); font-size:11px; margin-top:8px; }
-  #err { position:fixed; bottom:16px; left:16px; color:#ff6b6b; }
+  #status { font-size:12px; min-height:18px; color:var(--dim); }
+  #status.bad { color:var(--bad); }
+  #status.busy::before { content:"⏳ "; }
+  .kv { display:grid; grid-template-columns: 1fr auto; gap:2px 10px; font-variant-numeric:tabular-nums; }
+  .kv div:nth-child(odd) { color:var(--dim); }
+  .bar { height:6px; background:var(--bar); border-radius:3px; margin:2px 0 6px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); min-width:2px; }
+  .badge { display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; font-weight:600; }
+  .badge.ok { background:#1d3b26; color:var(--ok); }
+  .badge.bad { background:#3d1d1d; color:var(--bad); }
+  .big { font-size:22px; font-weight:600; color:var(--accent); }
+  .note { color:var(--dim); font-size:11px; margin-top:8px; }
+  #drop { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:#0b0f14cc; border:3px dashed var(--accent); font-size:20px; z-index:10; pointer-events:none; }
+  #drop.on { display:flex; }
+  @media (max-width: 820px) { #hwpanel { top:auto; bottom:16px; right:16px; left:16px; width:auto; max-height:40vh; } }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="panel">
+<div id="drop">Drop a point cloud file to run the pipeline on it</div>
+
+<div class="panel" id="panel">
   <h1>lidar<span>-prep</span></h1>
   <div class="sub" id="sub">loading…</div>
+
+  <h3>Test scenario</h3>
+  <div class="row"><select id="scenario" aria-label="Test scenario"></select></div>
+  <div class="row">
+    <button class="btn" id="pick">Upload point cloud…</button>
+    <input type="file" id="file" hidden accept=".pcd,.ply,.bin,.xyz,.txt,.csv,.npy">
+    <label class="chk" title="Shift z so the ground near the sensor sits at 0"><input type="checkbox" id="level" checked> level ground</label>
+  </div>
+  <div id="status">.pcd .ply .bin .xyz .txt .csv .npy, or drag a file onto the view</div>
+
+  <h3>Stage</h3>
   <div class="modes" id="modes">
     <button data-m="raw">1 Raw</button>
     <button data-m="voxel">2 Voxels</button>
     <button data-m="ground">3 Ground</button>
     <button data-m="cluster">4 Clusters</button>
   </div>
-  <label class="chk"><input type="checkbox" id="boxes" checked> Show bounding boxes</label>
+  <div class="row"><label class="chk"><input type="checkbox" id="boxes" checked> Show bounding boxes</label></div>
   <table>
     <thead><tr><th>Stage</th><th class="n">ms</th><th class="n">in</th><th class="n">out</th></tr></thead>
     <tbody id="stages"></tbody>
   </table>
-  <div class="hw" id="hw"></div>
-  <div class="foot">Drag to orbit · scroll to zoom · right-drag to pan · keys 1–4 · synthetic scene, all local</div>
+  <div class="why" id="why"></div>
+  <div class="foot">Drag to orbit · scroll to zoom · right-drag to pan · keys 1–4 · runs locally, nothing leaves this Mac</div>
 </div>
+
+<div class="panel" id="hwpanel">
+  <h2 id="hwtoggle">Hardware <small>open FPGA model ▾</small></h2>
+  <div class="body" id="hwbody"><div class="note">loading…</div></div>
+</div>
+
 <div id="err"></div>
 <script>
 (async function () {
-  const err = (m) => { document.getElementById('err').textContent = m; };
-  const data = await (await fetch('data.json')).json();
+  const $ = (id) => document.getElementById(id);
+  const err = (m) => { $('err').textContent = m; };
 
-  // ---- GL setup ----
-  const cv = document.getElementById('c');
+  // ---------- GL setup ----------
+  const cv = $('c');
   const gl = cv.getContext('webgl', { antialias: true });
   if (!gl) return err('WebGL not available');
-
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const prog = gl.createProgram();
@@ -72,62 +114,66 @@
   const aP = gl.getAttribLocation(prog, 'p'), aC = gl.getAttribLocation(prog, 'c');
   const uM = gl.getUniformLocation(prog, 'mvp'), uS = gl.getUniformLocation(prog, 'sz');
 
-  const mkBuf = (arr) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  const buffers = [];
+  const mkBuf = (arr) => { const b = gl.createBuffer(); buffers.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return b; };
   const layer = (xyz, rgb) => ({ p: mkBuf(xyz), c: mkBuf(rgb), n: xyz.length / 3 });
 
-  // ---- colours ----
   const hue = (h) => { const f = (n) => { const k = (n + h * 12) % 12; return 0.55 - 0.45 * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
     return [f(0), f(8), f(4)]; };
   const ramp = (t) => [0.15 + 0.5 * t, 0.35 + 0.55 * t, 0.6 + 0.4 * t];
-
-  const raw = data.raw.xyz, inten = data.raw.intensity;
-  const rawC = []; for (let i = 0; i < inten.length; i++) rawC.push(...ramp(inten[i]));
-
-  const vox = data.voxels, nv = vox.length / 3;
-  const voxC = []; for (let i = 0; i < nv; i++) { const z = vox[3*i+2]; voxC.push(...ramp(Math.min(1, Math.max(0, z / 4)))); }
-
-  const grC = []; for (let i = 0; i < nv; i++) grC.push(...(data.ground[i] ? [0.32, 0.36, 0.42] : [1.0, 0.69, 0.18]));
-
-  const groundXYZ = [], groundC = [];
-  for (let i = 0; i < nv; i++) if (data.ground[i]) { groundXYZ.push(vox[3*i], vox[3*i+1], vox[3*i+2]); groundC.push(0.22, 0.25, 0.3); }
-  const obj = data.objects, cl = data.clusters;
-  const clC = []; for (let i = 0; i < cl.length; i++) clC.push(...(cl[i] < 0 ? [0.45, 0.45, 0.45] : hue((cl[i] * 0.618034) % 1)));
-
-  const L = {
-    raw: [layer(raw, rawC)],
-    voxel: [layer(vox, voxC)],
-    ground: [layer(vox, grC)],
-    cluster: [layer(groundXYZ, groundC), layer(obj, clC)],
-  };
-
-  // ---- boxes as line segments ----
-  const bx = [], bc = [];
   const guessCol = { car: [0.3, 0.85, 1], truck: [0.6, 0.5, 1], person: [1, 0.4, 0.6], pole: [0.9, 0.9, 0.4], structure: [0.5, 0.5, 0.55], object: [0.8, 0.8, 0.8] };
-  for (const b of data.boxes) {
-    const [x0, y0, z0] = b.lo, [x1, y1, z1] = b.hi;
-    const v = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
-    const e = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
-    const col = guessCol[b.guess] || guessCol.object;
-    for (const [a, z] of e) { bx.push(...v[a], ...v[z]); bc.push(...col, ...col); }
-  }
-  const boxLayer = layer(bx, bc);
 
-  // ---- camera ----
-  let yaw = -2.5, pitch = 0.42, dist = 55, target = [30, 0, 0];
-  const persp = (fov, a, n, f) => { const t = 1 / Math.tan(fov / 2), r = 1 / (n - f);
-    return [t/a,0,0,0, 0,t,0,0, 0,0,(n+f)*r,-1, 0,0,2*n*f*r,0]; };
+  let data = null, L = null, boxLayer = null, hw = null;
+
+  function setData(d) {
+    data = d;
+    for (const b of buffers.splice(0)) gl.deleteBuffer(b);
+    const raw = d.raw.xyz, inten = d.raw.intensity;
+    const rawC = new Array(inten.length * 3); for (let i = 0; i < inten.length; i++) { const c = ramp(inten[i]); rawC[3*i] = c[0]; rawC[3*i+1] = c[1]; rawC[3*i+2] = c[2]; }
+    const vox = d.voxels, nv = vox.length / 3;
+    const voxC = [], grC = [], groundXYZ = [], groundC = [];
+    for (let i = 0; i < nv; i++) {
+      voxC.push(...ramp(Math.min(1, Math.max(0, vox[3*i+2] / 4))));
+      grC.push(...(d.ground[i] ? [0.32, 0.36, 0.42] : [1.0, 0.69, 0.18]));
+      if (d.ground[i]) { groundXYZ.push(vox[3*i], vox[3*i+1], vox[3*i+2]); groundC.push(0.22, 0.25, 0.3); }
+    }
+    const cl = d.clusters, clC = [];
+    for (let i = 0; i < cl.length; i++) clC.push(...(cl[i] < 0 ? [0.45, 0.45, 0.45] : hue((cl[i] * 0.618034) % 1)));
+    L = { raw: [layer(raw, rawC)], voxel: [layer(vox, voxC)], ground: [layer(vox, grC)], cluster: [layer(groundXYZ, groundC), layer(d.objects, clC)] };
+
+    const bx = [], bc = [];
+    for (const b of d.boxes) {
+      const [x0, y0, z0] = b.lo, [x1, y1, z1] = b.hi;
+      const v = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+      const e = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+      const col = guessCol[b.guess] || guessCol.object;
+      for (const [a, z] of e) { bx.push(...v[a], ...v[z]); bc.push(...col, ...col); }
+    }
+    boxLayer = layer(bx, bc);
+
+    const total = d.stages.reduce((s, x) => s + x.ms, 0);
+    $('stages').innerHTML = d.stages.map(s => `<tr data-s="${s.name}"><td>${s.name}</td><td class="n">${s.ms.toFixed(1)}</td><td class="n">${s.in.toLocaleString()}</td><td class="n">${s.out.toLocaleString()}</td></tr>`).join('')
+      + `<tr><td><b>total</b></td><td class="n"><b>${total.toFixed(1)}</b></td><td></td><td></td></tr>`;
+    $('sub').textContent = `${(raw.length / 3).toLocaleString()} points · ${d.boxes.length} objects boxed · ${d.source || ''}`;
+    setMode(mode);
+    renderHw();
+  }
+
+  // ---------- camera ----------
+  let yaw = -2.5, pitch = 0.42, dist = 55; const target = [30, 0, 0];
+  const persp = (fov, a, n, f) => { const t = 1 / Math.tan(fov / 2), r = 1 / (n - f); return [t/a,0,0,0, 0,t,0,0, 0,0,(n+f)*r,-1, 0,0,2*n*f*r,0]; };
   const mul = (a, b) => { const o = new Array(16).fill(0);
     for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j*4+i] += a[k*4+i] * b[j*4+k]; return o; };
   const lookAt = (e, c) => { const sub = (a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], nrm=(v)=>{const l=Math.hypot(...v);return v.map(x=>x/l);},
     cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]], dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
     const z = nrm(sub(e, c)), x = nrm(cr([0,1,0], z)), y = cr(z, x);
     return [x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,e),-dot(y,e),-dot(z,e),1]; };
-  // target is in lidar frame (x fwd, y left, z up) -> GL (x, z, -y)
   const tgl = () => [target[0], target[2], -target[1]];
 
   let mode = 'cluster', showBoxes = true;
   function draw() {
+    if (!L) return;
     const w = cv.clientWidth * devicePixelRatio, h = cv.clientHeight * devicePixelRatio;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     gl.viewport(0, 0, w, h); gl.clearColor(0.043, 0.059, 0.078, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
@@ -141,38 +187,112 @@
   }
   const redraw = () => requestAnimationFrame(draw);
 
-  // ---- UI ----
+  // ---------- left panel ----------
   const stageFor = { raw: 'crop', voxel: 'voxel', ground: 'ground', cluster: 'cluster' };
-  const tb = document.getElementById('stages');
-  const total = data.stages.reduce((s, x) => s + x.ms, 0);
-  tb.innerHTML = data.stages.map(s => `<tr data-s="${s.name}"><td>${s.name}</td><td class="n">${s.ms.toFixed(1)}</td><td class="n">${s.in.toLocaleString()}</td><td class="n">${s.out.toLocaleString()}</td></tr>`).join('')
-    + `<tr><td><b>total</b></td><td class="n"><b>${total.toFixed(1)}</b></td><td></td><td></td></tr>`;
-  document.getElementById('sub').textContent = `${(raw.length/3).toLocaleString()} points · ${data.boxes.length} objects boxed · ${data.source || "seed " + data.seed}`;
   function setMode(m) {
     mode = m;
     document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+    if (!data) return;
     const s = data.stages.find(x => x.name === stageFor[m]);
-    tb.querySelectorAll('tr').forEach(r => r.classList.toggle('hl', r.dataset.s === s.name));
-    document.getElementById('hw').innerHTML = `<b>${s.name}</b> → ${s.hw}: ${s.why}.`;
+    $('stages').querySelectorAll('tr').forEach(r => r.classList.toggle('hl', r.dataset.s === s.name));
+    $('why').innerHTML = `<b>${s.name}</b> → ${s.hw}: ${s.why}.`;
     redraw();
   }
   document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.m));
-  document.getElementById('boxes').onchange = (e) => { showBoxes = e.target.checked; redraw(); };
-  addEventListener('keydown', (e) => { const m = { '1': 'raw', '2': 'voxel', '3': 'ground', '4': 'cluster' }[e.key]; if (m) setMode(m); });
+  $('boxes').onchange = (e) => { showBoxes = e.target.checked; redraw(); };
+  addEventListener('keydown', (e) => { if (e.target.tagName === 'SELECT') return; const m = { '1': 'raw', '2': 'voxel', '3': 'ground', '4': 'cluster' }[e.key]; if (m) setMode(m); });
 
+  const status = (msg, cls = '') => { const s = $('status'); s.textContent = msg; s.className = cls; };
+  async function runJSON(promise, label) {
+    status(`running pipeline on ${label}…`, 'busy');
+    try {
+      const r = await promise; const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      setData(j); status(`done: ${label}`);
+    } catch (e) { status(`could not load ${label}: ${e.message}`, 'bad'); }
+  }
+
+  async function loadScenarios() {
+    const sel = $('scenario');
+    try {
+      const j = await (await fetch('api/scenarios')).json();
+      sel.innerHTML = '<option value="">(initial build: data.json)</option>'
+        + '<optgroup label="Synthetic scenarios">' + j.scenarios.map(s => `<option value="${s.id}">${s.label}</option>`).join('') + '</optgroup>'
+        + (j.samples.length ? '<optgroup label="Recorded-format files">' + j.samples.map(s => `<option value="${s.id}">${s.label}</option>`).join('') + '</optgroup>' : '');
+    } catch { sel.innerHTML = '<option>(server API not available)</option>'; sel.disabled = true; }
+    sel.onchange = () => { if (sel.value) runJSON(fetch('api/run?scenario=' + encodeURIComponent(sel.value)), sel.options[sel.selectedIndex].text); };
+  }
+
+  function upload(file) {
+    if (!file) return;
+    const lvl = $('level').checked ? 1 : 0;
+    $('scenario').value = '';
+    runJSON(fetch(`api/upload?name=${encodeURIComponent(file.name)}&level=${lvl}`, { method: 'POST', body: file }), file.name);
+  }
+  $('pick').onclick = () => $('file').click();
+  $('file').onchange = (e) => { upload(e.target.files[0]); e.target.value = ''; };
+  let dragDepth = 0;
+  addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; $('drop').classList.add('on'); });
+  addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').classList.remove('on'); } });
+  addEventListener('dragover', (e) => e.preventDefault());
+  addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('drop').classList.remove('on'); upload(e.dataTransfer.files[0]); });
+
+  // ---------- hardware panel ----------
+  $('hwtoggle').onclick = () => $('hwpanel').classList.toggle('collapsed');
+  function renderHw() {
+    const body = $('hwbody');
+    if (!hw) { body.innerHTML = '<div class="note">No hardware report yet. Run <code>uv run --extra hw python hw/synth.py</code>, then reload.</div>'; return; }
+    const pct = (a, b) => b ? Math.max(0.3, 100 * a / b) : 0;
+    const n = data ? data.raw.xyz.length / 3 : 0;
+    const fpgaMs = hw.fmax_mhz ? n / (hw.fmax_mhz * 1e3) : null;
+    const cpu = data ? data.stages.filter(s => s.name === 'crop' || s.name === 'voxel').reduce((a, s) => a + s.ms, 0) : null;
+    const fps = hw.fmax_mhz && n ? (hw.fmax_mhz * 1e6) / n : null;
+    const ok = hw.sim_mismatches === 0;
+    body.innerHTML = `
+      <div class="note" style="margin-top:4px">${hw.design}<br>${hw.target}</div>
+      <h3>Speed</h3>
+      <div class="big">${hw.fmax_mhz ? hw.fmax_mhz.toFixed(1) + ' MHz' : 'n/a'}</div>
+      <div class="note" style="margin-top:0">≈ ${hw.fmax_mhz ? Math.round(hw.fmax_mhz) : '–'} million points per second, 1 point per clock</div>
+      <h3>This frame (${n.toLocaleString()} points)</h3>
+      <div class="kv">
+        <div>CPU crop + voxel</div><div>${cpu != null ? cpu.toFixed(1) + ' ms' : '–'}</div>
+        <div>FPGA crop + voxel index</div><div>${fpgaMs != null ? fpgaMs.toFixed(2) + ' ms' : '–'}</div>
+        <div>Frames/s the FPGA could take</div><div>${fps ? Math.round(fps).toLocaleString() : '–'}</div>
+      </div>
+      <h3>Resources</h3>
+      <div class="kv"><div>Logic cells</div><div>${hw.logic_cells ?? '–'} / ${hw.logic_total?.toLocaleString() ?? '–'}</div></div>
+      <div class="bar"><i style="width:${pct(hw.logic_cells, hw.logic_total)}%"></i></div>
+      <div class="kv"><div>DSP multipliers</div><div>${hw.dsp} / ${hw.dsp_total}</div></div>
+      <div class="bar"><i style="width:${pct(hw.dsp, hw.dsp_total)}%"></i></div>
+      <div class="kv">
+        <div>LUT4</div><div>${hw.lut4}</div>
+        <div>Carry cells</div><div>${hw.carry}</div>
+        <div>Flip-flops</div><div>${hw.ff}</div>
+      </div>
+      <h3>Correctness</h3>
+      <div><span class="badge ${ok ? 'ok' : 'bad'}">${ok ? 'bit-exact' : hw.sim_mismatches + ' mismatches'}</span>
+        <span class="note">simulation vs Python on ${hw.sim_points.toLocaleString()} points</span></div>
+      <div class="note">${hw.tools}. ${hw.note} The FPGA column computes the crop test and voxel index only; the CPU column also averages each voxel. Report from ${hw.generated}.</div>`;
+  }
+
+  try { const r = await fetch('hw.json', { cache: 'no-store' }); if (r.ok) hw = await r.json(); } catch {}
+
+  // ---------- mouse ----------
   let drag = null;
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
   addEventListener('mouseup', () => drag = null);
   addEventListener('mousemove', e => {
     if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
-    if (drag.pan) { const s = dist * 0.0015; target[0] += (dx * Math.cos(yaw) + dy * Math.sin(yaw)) * s * -1; target[1] += (dx * Math.sin(yaw) - dy * Math.cos(yaw)) * s * -1; }
+    if (drag.pan) { const s = dist * 0.0015; target[0] -= (dx * Math.cos(yaw) + dy * Math.sin(yaw)) * s; target[1] -= (dx * Math.sin(yaw) - dy * Math.cos(yaw)) * s; }
     else { yaw -= dx * 0.005; pitch = Math.max(0.05, Math.min(1.5, pitch + dy * 0.005)); }
     redraw();
   });
   cv.addEventListener('wheel', e => { e.preventDefault(); dist = Math.max(5, Math.min(250, dist * Math.exp(e.deltaY * 0.001))); redraw(); }, { passive: false });
   addEventListener('resize', redraw);
-  setMode('cluster');
+
+  loadScenarios();
+  setData(await (await fetch('data.json', { cache: 'no-store' })).json());
 })().catch(e => { document.getElementById('err').textContent = String(e); console.error(e); });
 </script>
 </body>

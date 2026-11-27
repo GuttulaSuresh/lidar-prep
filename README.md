@@ -75,14 +75,38 @@ The loader is tested on a fixture written in PandaSet's documented format (`test
 
 **Security note:** PandaSet frames are Python pickle files, and loading a pickle runs code. Only load files from the official source.
 
+## Test scenarios and your own files
+
+The viewer's **Test scenario** menu re-runs the whole pipeline in the local server:
+
+| Scenario | What changes | What it shows (seed 7) |
+|---|---|---|
+| Synthetic street | 64-beam, 2 cm noise | 20 boxes, ~250 ms |
+| Other layout | seed 21 | same scene shape, different jitter |
+| Rain | 12% dropout, 4,000 stray returns | 28 boxes: stray returns become fake objects |
+| Low-cost 32-beam | 32 × 600 rays | 68 ms, but more boxes end up as unknown `object` |
+| Cheap ranging | 8 cm range noise | 26 boxes: noisy surfaces split into extra clusters |
+| `samples/street.*` | the street saved as .pcd/.ply/.bin/.csv, sensor at z = 0 | tests the file path end to end |
+
+**Upload point cloud…** (or drag a file onto the view) sends a file to the local server, which runs the pipeline and returns the result. Supported: `.pcd` (ascii/binary), `.ply` (ascii/binary little-endian), `.bin` (KITTI-style float32 x y z i), `.xyz/.txt/.csv`, `.npy`. Pickle files are refused. **Level ground** shifts z so the ground near the sensor sits at 0, since recorded files usually put the sensor at the origin. The pipeline assumes x is forward.
+
+The same works from the command line: `uv run lidar-prep build --file my_scan.pcd`.
+
+The server listens only on 127.0.0.1 and refuses requests whose Host header isn't `127.0.0.1` or `localhost`, so a web page can't reach it through DNS rebinding. Uploads cap at 300 MB / 5 million points.
+
+## Hardware panel
+
+The right-hand panel reads `viewer/hw.json`, which `hw/synth.py` writes: clock speed, resource use, a bit-exact simulation check, and for the current frame, CPU crop + voxel time next to the FPGA's crop + voxel-index time (points ÷ clock). The FPGA side doesn't average voxels, so the comparison is shown as a guide, not a like-for-like benchmark.
+
 ## Run it
 
 ```bash
 uv sync --all-extras
 uv run lidar-prep build              # synthetic scan -> viewer/data.json
+uv run lidar-prep samples            # regenerate samples/street.*
 uv run lidar-prep serve              # http://127.0.0.1:4180/
 uv run pytest -q                     # pipeline, PandaSet loader, hardware simulation
-uv run --extra hw python hw/synth.py # ECP5 synthesis + place and route
+uv run --extra hw python hw/synth.py # ECP5 synthesis + place and route -> viewer/hw.json
 ```
 
 Viewer keys: `1` raw · `2` voxels · `3` ground split · `4` clusters. Drag to orbit, scroll to zoom, right-drag to pan. Everything runs offline: the server binds to 127.0.0.1 and the viewer loads nothing from the internet.

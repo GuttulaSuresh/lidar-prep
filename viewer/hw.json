@@ -1,0 +1,18 @@
+{
+ "design": "crop + 15 cm voxel index, 1 point per clock, 1-cycle latency",
+ "target": "Lattice ECP5 LFE5U-85F (CABGA381)",
+ "tools": "Amaranth HDL, Yosys synth_ecp5, nextpnr-ecp5 (all open source)",
+ "lut4": 26,
+ "ff": 41,
+ "carry": 85,
+ "dsp": 3,
+ "dsp_total": 156,
+ "logic_cells": 248,
+ "logic_total": 83640,
+ "fmax_mhz": 93.26,
+ "pnr_target_mhz": 90,
+ "sim_points": 2000,
+ "sim_mismatches": 0,
+ "generated": "2026-11-27 16:25",
+ "note": "Pins unconstrained and inputs registered: a logic-speed estimate, not a board result."
+}
