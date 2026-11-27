@@ -5,6 +5,8 @@
     lidar-prep export PATH        write a synthetic scan as .pcd / .ply / .bin / .xyz / .csv
     lidar-prep samples            regenerate the recorded-format test files in samples/
     lidar-prep serve [--port P]   serve the viewer on http://127.0.0.1:P (default 4180)
+    lidar-prep test-video [--out DIR]           render a synthetic dashcam clip + true depth
+    lidar-prep frames VIDEO [--fps F] [--out DIR]  extract frames as PNG + frames.json
 
 The server only listens on 127.0.0.1. Besides the static viewer it answers:
 
@@ -237,6 +239,14 @@ def main() -> None:
     e.add_argument("path")
     e.add_argument("--scenario", default="street", choices=list(SCENARIOS))
     sub.add_parser("samples")
+    tv = sub.add_parser("test-video")
+    tv.add_argument("--out", default="video/test")
+    tv.add_argument("--seconds", type=float, default=5.0)
+    fr = sub.add_parser("frames")
+    fr.add_argument("video")
+    fr.add_argument("--fps", type=float, default=2.0)
+    fr.add_argument("--out", default=None, help="default: video/frames/<video name>")
+    fr.add_argument("--max", type=int, default=None)
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=4180)
     args = ap.parse_args()
@@ -249,5 +259,18 @@ def main() -> None:
     elif args.cmd == "samples":
         for p in write_samples():
             print(f"wrote {p.relative_to(ROOT)} ({p.stat().st_size / 1e6:.1f} MB)")
+    elif args.cmd == "test-video":
+        from .video import render_test_video
+
+        cam = render_test_video(args.out, seconds=args.seconds)
+        print(f"wrote {args.out}/dashcam.mp4: {cam['frames']} frames, {cam['width']}x{cam['height']} @ {cam['fps']} fps, "
+              f"plus depth_NNNN.npy and camera.json")
+    elif args.cmd == "frames":
+        from .video import extract_frames
+
+        out = args.out or str(ROOT / "video" / "frames" / Path(args.video).stem)
+        info = extract_frames(args.video, out, args.fps, args.max)
+        print(f"wrote {len(info['frames'])} frames from {info['video']} ({info['width']}x{info['height']}, "
+              f"source {info['source_fps']:.2f} fps) to {out}")
     else:
         serve(args.port)
