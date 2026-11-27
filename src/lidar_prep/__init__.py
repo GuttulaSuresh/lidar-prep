@@ -7,6 +7,7 @@
     lidar-prep serve [--port P]   serve the viewer on http://127.0.0.1:P (default 4180)
     lidar-prep test-video [--out DIR]           render a synthetic dashcam clip + true depth
     lidar-prep frames VIDEO [--fps F] [--out DIR]  extract frames as PNG + frames.json
+    lidar-prep depth FRAMES_DIR [--gt CLIP_DIR]    depth map per frame (Depth Anything V2 Small)
 
 The server only listens on 127.0.0.1. Besides the static viewer it answers:
 
@@ -247,6 +248,12 @@ def main() -> None:
     fr.add_argument("--fps", type=float, default=2.0)
     fr.add_argument("--out", default=None, help="default: video/frames/<video name>")
     fr.add_argument("--max", type=int, default=None)
+    dp = sub.add_parser("depth")
+    dp.add_argument("frames_dir")
+    dp.add_argument("--gt", help="test clip folder with depth_NNNN.npy + camera.json, to score the model")
+    dp.add_argument("--size", type=int, default=518, help="model input short side (multiple of 14)")
+    dp.add_argument("--provider", choices=["cpu", "coreml"], default="cpu")
+    dp.add_argument("--out", default=None)
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=4180)
     args = ap.parse_args()
@@ -272,5 +279,17 @@ def main() -> None:
         info = extract_frames(args.video, out, args.fps, args.max)
         print(f"wrote {len(info['frames'])} frames from {info['video']} ({info['width']}x{info['height']}, "
               f"source {info['source_fps']:.2f} fps) to {out}")
+    elif args.cmd == "depth":
+        from .depth import run
+
+        r = run(args.frames_dir, args.out, args.gt, args.size, args.provider)
+        sm = r["summary"]
+        print(f"{sm['frames']} frames · {sm['ms_per_frame_median']} ms/frame (first {sm['ms_first_frame']} ms) · {sm['provider']}")
+        if "abs_rel_mean" in sm:
+            print(f"vs true depth (<= 80 m, scale+offset aligned): AbsRel {sm['abs_rel_mean']:.3f} · "
+                  f"δ<1.25 {100 * sm['delta1_mean']:.1f}% · RMSE {sm['rmse_m_mean']:.2f} m")
+            bands = [k for k in sm if k.startswith("abs_rel_") and k.endswith("m_mean")]
+            print("AbsRel by distance: " + " · ".join(f"{k[8:-5].replace('_', '-')}: {sm[k]:.3f}" for k in bands if sm[k] is not None))
+        print(f"wrote {r['out']}")
     else:
         serve(args.port)

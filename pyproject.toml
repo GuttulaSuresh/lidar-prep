@@ -23,6 +23,9 @@ hw = [
 video = [
     "opencv-python-headless>=5.1.0.95",
 ]
+depth = [
+    "onnxruntime==1.23.2",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
