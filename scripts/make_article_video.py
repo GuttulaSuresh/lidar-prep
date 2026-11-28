@@ -138,7 +138,7 @@ def look_at(eye, target):
     return np.stack([r, u, f])
 
 
-def render_cloud(pts, cols, eye, target, w, h, fov_deg=55, boxes=(), box_cols=()):
+def render_cloud(pts, cols, eye, target, w, h, fov_deg=55, boxes=(), box_cols=(), point_scale=90):
     R = look_at(np.array(eye, float), np.array(target, float))
     cam = (pts - eye) @ R.T
     keep = cam[:, 2] > 0.5
@@ -150,7 +150,7 @@ def render_cloud(pts, cols, eye, target, w, h, fov_deg=55, boxes=(), box_cols=()
     u, v, c = u[order], v[order], c[order]
     img = np.zeros((h, w, 3), np.uint8)
     img[:] = (8, 11, 16)
-    size = np.clip((90 / cam[order, 2]).astype(int), 1, 3)
+    size = np.clip((point_scale / cam[order, 2]).astype(int), 1, 3)
     for s in (1, 2, 3):
         m = size >= s
         for dx in range(s):
@@ -179,6 +179,10 @@ def height_colours(pts):
 
 
 # ---------- scene assets ----------
+def drive_x(i):
+    return i * 1.2 / FPS  # 1.2 m/s: about 10 m in 8.4 s, well short of the car parked at 21.8 m
+
+
 class Drive:
     """Synthetic dashcam drive at 30 fps; each frame ray-cast on first use and cached as JPEG."""
 
@@ -195,7 +199,7 @@ class Drive:
             if self.rays is None:
                 self.rays, _ = V.camera_rays(self.w, self.h, 90.0)
                 self.boxes = default_boxes(np.random.default_rng(7))
-            img, _ = V.render_frame(self.boxes, np.array([i * 1.2 / FPS, -1.6, 1.5]), self.rays, self.w, self.h,
+            img, _ = V.render_frame(self.boxes, np.array([drive_x(i), -1.6, 1.5]), self.rays, self.w, self.h,
                                     np.random.default_rng(i))
             Image.fromarray(img[:, :, ::-1]).save(f, quality=92)
         return Image.open(f).convert("RGBA")
@@ -224,11 +228,10 @@ def main():
     clip = json.loads((ROOT / "video" / "frames" / "dashcam" / "clouds" / "clouds.json").read_text())["summary"]
     bands = [clip["abs_rel_0_10m_mean"], clip["abs_rel_10_20m_mean"], clip["abs_rel_20_40m_mean"], clip["abs_rel_40_80m_mean"]]
 
-    street = Photo(ASSETS / "street.jpg", focus=(0.45, 0.55), zoom=(1.0, 1.15))
     roof = Photo(ASSETS / "roof.jpg", focus=(0.48, 0.6), zoom=(1.0, 1.12), crop_box=(0.1, 0.0, 1.0, 0.75))
     real_cloud = Photo(ASSETS / "cloud.jpg", focus=(0.5, 0.5), zoom=(1.0, 1.18))
     fpga = FramedPhoto(ASSETS / "fpga.jpg", top=330)
-    drive = Drive(int(7.6 * FPS))
+    drive = Drive(int(8.4 * FPS))
     rgb, dep = depth_pair()
 
     scan = generate_scan()
@@ -242,21 +245,31 @@ def main():
         b["hi"][1] -= 1.6
     lidar_cols, cam_cols = height_colours(lidar_pts), height_colours(cam_pts)
 
-    def s_street(t, u):
-        img = street.frame(u)
-        scrim(img, 820, 1350, 230)
-        draw_text(img, ["Do self-driving cars", "need lidar?"], 930, t, 0.5, size=76)
-        draw_text(img, [], 1135, t, 1.6, sub="I built a test bench to measure it.", sub_size=40)
-        credit(img, "Photo: Jorge Láscar, CC BY 2.0")
-        return img
+    eye_y, eye_z = -1.6, 1.5
 
-    def s_drive(t, u):
+    def lidar_view(i):
+        """The lidar scan seen from the dashcam's pose, coloured by distance (warm = near)."""
+        x = drive_x(i)
+        eye = np.array([x, eye_y, eye_z])
+        dist = np.linalg.norm(lidar_pts - eye, axis=1)
+        tcol = np.clip(dist / 45.0, 0, 1)[:, None]
+        cols = (np.array([255, 190, 70]) * (1 - tcol) + np.array([60, 110, 255]) * tcol).astype(np.uint8)
+        return render_cloud(lidar_pts, cols, eye, eye + np.array([10.0, 0, -0.2]), 1080, 608, fov_deg=90, point_scale=170)
+
+    def s_split(t, u):
         img = Image.new("RGBA", (W, H), BG + (255,))
-        fr = drive.get(int(u * (drive.n - 1)))
-        img.paste(fr, (0, 300))
-        draw_text(img, ["One street. Two sensors."], 110, t, 0.3, size=64)
-        draw_text(img, [], 960, t, 1.2, sub="A synthetic street, so every distance", sub_size=40)
-        draw_text(img, [], 1012, t, 1.4, sub="has a known right answer.", sub_size=40)
+        i = int(u * (drive.n - 1))
+        cam = drive.get(i).crop((0, 44, 1080, 564))
+        lid = lidar_view(i).crop((0, 44, 1080, 564))
+        img.paste(cam, (0, 250))
+        img.paste(lid, (0, 250 + 520 + 40))
+        d = ImageDraw.Draw(img)
+        for txt, y, col in (("WHAT THE CAMERA SEES", 268, INK), ("WHAT THE LIDAR MEASURES", 268 + 560, (255, 190, 70))):
+            tw = d.textlength(txt, font=font(28, True))
+            d.rounded_rectangle([24, y - 6, 48 + tw, y + 38], radius=8, fill=(8, 11, 16, 210))
+            d.text((36, y), txt, font=font(28, True), fill=col + (255,))
+        draw_text(img, ["Do self-driving cars need lidar?"], 70, t, 0.2, size=56)
+        draw_text(img, [], 150, t, 1.2, sub="I built a test bench to measure it.", sub_size=38)
         return img
 
     def s_roof(t, u):
@@ -268,8 +281,9 @@ def main():
 
     def s_real_cloud(t, u):
         img = real_cloud.frame(u)
-        scrim(img, 0, 420, 230)
-        draw_text(img, ["A real 64-beam lidar", "sees a street like this."], 110, t, 0.4, size=58)
+        scrim(img, 0, 480, 235)
+        draw_text(img, ["This is how a self-driving car", "sees a street."], 110, t, 0.4, size=58)
+        draw_text(img, [], 262, t, 1.6, sub="A real 64-beam lidar, one laser point at a time.", sub_size=36)
         credit(img, "Point cloud: Daniel L. Lu, CC BY 4.0")
         return img
 
@@ -345,12 +359,12 @@ def main():
         if a > 0:
             d = ImageDraw.Draw(img)
             f = font(24)
-            for k, line in enumerate(["Music: “Dreamer” by Kevin MacLeod (incompetech.com), CC BY 4.0",
+            for k, line in enumerate(["Music: Kevin MacLeod (incompetech.com), CC BY 4.0",
                                       "Photos: Wikimedia Commons, credits in the post"]):
                 d.text(((W - d.textlength(line, font=f)) / 2, 1180 + k * 38), line, font=f, fill=DIM + (int(220 * a),))
         return img
 
-    scenes = [(s_street, 7.0), (s_drive, 7.6), (s_roof, 6.6), (s_real_cloud, 6.6), (s_depth, 9.0),
+    scenes = [(s_real_cloud, 7.0), (s_split, 8.4), (s_roof, 6.6), (s_depth, 9.0),
               (s_clouds, 9.2), (s_fpga, 8.0), (s_end, 6.0)]
     total = sum(d for _, d in scenes) - XFADE * (len(scenes) - 1)
     n = int(round(total * FPS))
