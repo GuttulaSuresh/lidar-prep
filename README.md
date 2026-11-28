@@ -6,6 +6,20 @@ The question it's built to answer: **which preprocessing stages belong in hardwa
 
 > Personal project, made on my own time with my own equipment. It uses no employer or former-employer data, code, documents, tools or hardware, and it isn't affiliated with or endorsed by any company.
 
+## Screenshots & demo
+
+The browser viewer runs locally on a synthetic 64-beam street scan (71,953 points). Click a stage, or press keys 1–4, to step through the pipeline.
+
+| 1 Raw | 2 Voxels |
+|---|---|
+| ![Raw point cloud after crop, with the FPGA hardware panel](docs/media/viewer-raw.png) | ![Cloud after the 15 cm voxel filter](docs/media/viewer-voxels.png) |
+| **3 Ground** | **4 Clusters** |
+| ![Ground plane removed by RANSAC](docs/media/viewer-ground.png) | ![Objects clustered and boxed](docs/media/viewer-clusters.png) |
+
+**Demo video** (50 s, silent): how lidar sees a street, and how far a camera's depth guesses drift with distance. [Watch `docs/media/demo.mp4`](docs/media/demo.mp4)
+
+[![Demo preview: how a self-driving car sees a street](docs/media/demo-preview.gif)](docs/media/demo.mp4)
+
 ## Pipeline
 
 | # | Stage | What it does | Source |
@@ -170,3 +184,11 @@ Viewer keys: `1` raw · `2` voxels · `3` ground split · `4` clusters. Drag to 
 ## Licence
 
 MIT for the code (see LICENSE). Not included and under their own licences: PandaSet data (CC BY 4.0) and the Depth Anything V2 Small model weights (Apache-2.0), which you download separately.
+
+The demo video in `docs/media/` contains third-party photos under their own licences, which the MIT licence doesn't cover:
+
+- Daniel L. Lu, "Ouster OS1-64 lidar point cloud of intersection of Folsom and Dore St, San Francisco", [CC BY 4.0](https://commons.wikimedia.org/wiki/File:Ouster_OS1-64_lidar_point_cloud_of_intersection_of_Folsom_and_Dore_St%2C_San_Francisco.png)
+- Retired electrician, "Moscow, Yandex self-driving Hyundai Sonata, Aug 2025 roof unit 02", [CC0](https://commons.wikimedia.org/wiki/File:Moscow%2C_Yandex_self-driving_Hyundai_Sonata%2C_Aug_2025_roof_unit_02.jpg)
+- Popolon, "Sipeed.Tang nano 4K.FPGA", [CC BY-SA 4.0](https://commons.wikimedia.org/wiki/File:Sipeed.Tang_nano_4K.FPGA.jpg)
+
+Everything else in the video (synthetic street, dashcam drive, depth maps, point clouds, numbers) was made with this project. The viewer screenshots are this project's own output.
